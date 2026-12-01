@@ -56,7 +56,7 @@
     "convex": "^1.25.4"
   },
   "devDependencies": {
-    "@changesets/changelog-github": "1.0.1",
+    "@changesets/changelog-github": "2.0.0",
     "@changesets/cli": "3.1.0",
     "@convex-dev/eslint-plugin": "6.0.0",
     "@edge-runtime/vm": "5.0.0",
