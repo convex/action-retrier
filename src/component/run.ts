@@ -148,52 +148,59 @@ export const heartbeat = internalMutation({
         error: TRANSIENT_ERROR_MESSAGE,
       };
       await finishExecutionHandler(ctx, { runId: args.runId, result });
-      return;
+    } else {
+      switch (status.state.kind) {
+        // If we're pending or inProgress, check again later (below).
+        case "pending":
+        case "inProgress": {
+          break;
+        }
+        // If the run failed but we still think it's executing, our
+        // `execute` action must have died (either due to a timeout or
+        // infrastructural failure).
+        case "failed": {
+          logger.debug(`Finishing run ${args.runId} after scheduler failure`);
+          const result: RunResult = {
+            type: "failed",
+            error: TRANSIENT_ERROR_MESSAGE,
+          };
+          await finishExecutionHandler(ctx, { runId: args.runId, result });
+          break;
+        }
+        // If the run succeeded but we think it's still executing, we
+        // must have a broken invariant, since we don't return successfully
+        // from `execute` without updating the run.
+        case "success": {
+          throw new Error(`Invalid scheduler state for ${args.runId}`);
+        }
+        // If the user canceled the action from the dashboard (sidestepping
+        // our cancelation logic), mark ourselves as canceled.
+        case "canceled": {
+          logger.debug(
+            `Finishing run ${args.runId} after scheduler cancelation`,
+          );
+          const result: RunResult = { type: "canceled" };
+          await finishExecutionHandler(ctx, { runId: args.runId, result });
+          break;
+        }
+      }
     }
-    switch (status.state.kind) {
-      // If we're pending or inProgress, schedule ourselves for a jittered
-      // check in the future.
-      case "pending":
-      case "inProgress": {
-        const nextCheck = withJitter(HEARTBEAT_INTERVAL_MS);
-        const nextHeartbeatId = await ctx.scheduler.runAfter(
-          nextCheck,
-          internal.run.heartbeat,
-          {
-            runId: args.runId,
-          },
-        );
-        logger.debug(
-          `Scheduled next heartbeat for ${args.runId} at ${nextCheck}: ${nextHeartbeatId}`,
-        );
-        break;
-      }
-      // If the run failed but we still think it's executing, our
-      // `execute` action must have died (either due to a timeout or
-      // infrastructural failure).
-      case "failed": {
-        logger.debug(`Finishing run ${args.runId} after scheduler failure`);
-        const result: RunResult = {
-          type: "failed",
-          error: TRANSIENT_ERROR_MESSAGE,
-        };
-        await finishExecutionHandler(ctx, { runId: args.runId, result });
-        break;
-      }
-      // If the run succeeded but we think it's still executing, we
-      // must have a broken invariant, since we don't return successfully
-      // from `execute` without updating the run.
-      case "success": {
-        throw new Error(`Invalid scheduler state for ${args.runId}`);
-      }
-      // If the user canceled the action from the dashboard (sidestepping
-      // our cancelation logic), mark ourselves as canceled.
-      case "canceled": {
-        logger.debug(`Finishing run ${args.runId} after scheduler cancelation`);
-        const result: RunResult = { type: "canceled" };
-        await finishExecutionHandler(ctx, { runId: args.runId, result });
-        break;
-      }
+    // While the run is in progress, schedule ourselves for a jittered check
+    // in the future. That includes a retry scheduled above, whose execution
+    // can die the same way.
+    const current = await ctx.db.get("runs", args.runId);
+    if (current?.state.type === "inProgress") {
+      const nextCheck = withJitter(HEARTBEAT_INTERVAL_MS);
+      const nextHeartbeatId = await ctx.scheduler.runAfter(
+        nextCheck,
+        internal.run.heartbeat,
+        {
+          runId: args.runId,
+        },
+      );
+      logger.debug(
+        `Scheduled next heartbeat for ${args.runId} at ${nextCheck}: ${nextHeartbeatId}`,
+      );
     }
   },
 });
