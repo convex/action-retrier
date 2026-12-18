@@ -133,7 +133,10 @@ export const heartbeat = internalMutation({
       );
       return;
     }
-    const status = await ctx.db.system.get("_scheduled_functions", run.state.schedulerId);
+    const status = await ctx.db.system.get(
+      "_scheduled_functions",
+      run.state.schedulerId,
+    );
     logger.debug(`Run ${args.runId} scheduler status`, status);
 
     if (!status) {
@@ -247,7 +250,7 @@ export async function finishExecutionHandler(
   ) {
     const backoffMs =
       run.options.initialBackoffMs *
-      Math.pow(run.options.base, run.numFailures + 1);
+      Math.pow(run.options.base, run.numFailures);
     const nextAttempt = withJitter(backoffMs);
     const startTime = Date.now() + nextAttempt;
     logger.error(
